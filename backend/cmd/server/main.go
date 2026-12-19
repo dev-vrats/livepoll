@@ -60,7 +60,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	pollRepo := repository.NewMongoPollRepo(db)
+	if err := pollRepo.EnsureIndexes(startupCtx); err != nil {
+		logger.Error("poll_index_failed", "error", err)
+		_ = redisClient.Close()
+		_ = mongoClient.Disconnect(context.Background())
+		os.Exit(1)
+	}
+
 	authService := services.NewAuthService(userRepo, cfg.JWTSecret)
+	pollService := services.NewPollService(pollRepo)
 
 	router := gin.New()
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
@@ -92,6 +101,7 @@ func main() {
 	router.GET("/healthz", healthHandler.Check)
 
 	authHandler := handlers.NewAuthHandler(authService, logger)
+	pollHandler := handlers.NewPollHandler(pollService, logger)
 	requireAuth := middleware.RequireAuth(authService.ParseToken)
 
 	api := router.Group("/api")
@@ -101,6 +111,13 @@ func main() {
 		auth.POST("/login", authHandler.Login)
 
 		api.GET("/me", requireAuth, authHandler.Me)
+
+		polls := api.Group("/polls")
+		polls.POST("", requireAuth, pollHandler.Create)
+		polls.GET("/mine", requireAuth, pollHandler.ListMine)
+		polls.GET("/:id", pollHandler.GetByID)
+		polls.POST("/:id/close", requireAuth, pollHandler.Close)
+		polls.DELETE("/:id", requireAuth, pollHandler.Delete)
 	}
 
 	server := &http.Server{
