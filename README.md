@@ -2,8 +2,8 @@
 
 LivePoll is a real-time polling app I built for the HCL GUVI internship-hiring assignment. The flow is intentionally simple: create a poll, share the link (or QR code), let anyone vote without logging in, and watch the results update live without refreshing the page.
 
-- **Live App URL:** `<ADD_VERCEL_FRONTEND_URL>`
-- **Live API URL:** `<ADD_RENDER_BACKEND_URL>`
+- **Live App URL:** https://livepoll-topaz.vercel.app
+- **Live API URL:** https://livepoll-api-2w9m.onrender.com
 
 ---
 

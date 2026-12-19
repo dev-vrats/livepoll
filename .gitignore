@@ -17,3 +17,4 @@ frontend/dist/
 # Logs & OS junk
 *.log
 .DS_Store
+.vercel
