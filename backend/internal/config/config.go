@@ -15,6 +15,7 @@ type Config struct {
 	MongoDB        string
 	RedisURL       string
 	JWTSecret      string
+	VoterSecret    string
 	FrontendOrigin string
 	TrustedProxies []string
 }
@@ -30,6 +31,7 @@ func Load() (*Config, error) {
 		MongoDB:        getEnv("MONGO_DB", "livepoll"),
 		RedisURL:       strings.TrimSpace(os.Getenv("REDIS_URL")),
 		JWTSecret:      strings.TrimSpace(os.Getenv("JWT_SECRET")),
+		VoterSecret:    strings.TrimSpace(os.Getenv("VOTER_SECRET")),
 		FrontendOrigin: strings.TrimRight(getEnv("FRONTEND_ORIGIN", "http://localhost:5173"), "/"),
 		TrustedProxies: parseCSV(os.Getenv("TRUSTED_PROXIES")),
 	}
@@ -42,6 +44,9 @@ func Load() (*Config, error) {
 	}
 	if len(cfg.JWTSecret) < 16 {
 		return nil, fmt.Errorf("JWT_SECRET must be set and at least 16 characters long")
+	}
+	if len(cfg.VoterSecret) < 16 {
+		return nil, fmt.Errorf("VOTER_SECRET must be set and at least 16 characters long")
 	}
 
 	return cfg, nil
