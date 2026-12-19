@@ -68,8 +68,20 @@ func main() {
 		os.Exit(1)
 	}
 
+	voteRepo := repository.NewMongoVoteRepo(db)
+	if err := voteRepo.EnsureIndexes(startupCtx); err != nil {
+		logger.Error("vote_index_failed", "error", err)
+		_ = redisClient.Close()
+		_ = mongoClient.Disconnect(context.Background())
+		os.Exit(1)
+	}
+
+	countsRepo := repository.NewRedisCountsRepo(redisClient)
 	authService := services.NewAuthService(userRepo, cfg.JWTSecret)
-	pollService := services.NewPollService(pollRepo)
+	pollService := services.NewPollService(pollRepo, voteRepo, countsRepo, logger)
+	voteService := services.NewVoteService(pollRepo, voteRepo, countsRepo, pollService, logger)
+	voterIdentity := services.NewVoterIdentity(cfg.VoterSecret, cfg.IsProduction())
+	hub := services.NewHub(redisClient, logger)
 
 	router := gin.New()
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
@@ -101,14 +113,17 @@ func main() {
 	router.GET("/healthz", healthHandler.Check)
 
 	authHandler := handlers.NewAuthHandler(authService, logger)
-	pollHandler := handlers.NewPollHandler(pollService, logger)
+	pollHandler := handlers.NewPollHandler(pollService, voterIdentity, logger)
+	voteHandler := handlers.NewVoteHandler(voteService, pollService, voterIdentity, hub, logger)
 	requireAuth := middleware.RequireAuth(authService.ParseToken)
+	authRateLimit := middleware.RateLimit(redisClient, logger, "auth", 30, time.Minute)
+	voteRateLimit := middleware.RateLimit(redisClient, logger, "vote", 30, time.Minute)
 
 	api := router.Group("/api")
 	{
 		auth := api.Group("/auth")
-		auth.POST("/signup", authHandler.Signup)
-		auth.POST("/login", authHandler.Login)
+		auth.POST("/signup", authRateLimit, authHandler.Signup)
+		auth.POST("/login", authRateLimit, authHandler.Login)
 
 		api.GET("/me", requireAuth, authHandler.Me)
 
@@ -116,8 +131,10 @@ func main() {
 		polls.POST("", requireAuth, pollHandler.Create)
 		polls.GET("/mine", requireAuth, pollHandler.ListMine)
 		polls.GET("/:id", pollHandler.GetByID)
+		polls.POST("/:id/vote", voteRateLimit, voteHandler.Vote)
 		polls.POST("/:id/close", requireAuth, pollHandler.Close)
 		polls.DELETE("/:id", requireAuth, pollHandler.Delete)
+		polls.GET("/:id/stream", voteHandler.Stream)
 	}
 
 	server := &http.Server{
@@ -148,6 +165,9 @@ func main() {
 
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelShutdown()
+
+	// Close SSE hub first so open streams exit instead of blocking server shutdown.
+	hub.Shutdown()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server_shutdown_failed", "error", err)

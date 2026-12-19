@@ -26,12 +26,14 @@ type PollServicer interface {
 
 type PollHandler struct {
 	polls  PollServicer
+	voters *services.VoterIdentity
 	logger *slog.Logger
 }
 
-func NewPollHandler(polls PollServicer, logger *slog.Logger) *PollHandler {
+func NewPollHandler(polls PollServicer, voters *services.VoterIdentity, logger *slog.Logger) *PollHandler {
 	return &PollHandler{
 		polls:  polls,
+		voters: voters,
 		logger: logger,
 	}
 }
@@ -121,6 +123,8 @@ func (h *PollHandler) GetByID(c *gin.Context) {
 		return
 	}
 
+	// Issue the signed HttpOnly voter cookie on first visit to a poll.
+	h.voters.EnsureCookie(c.Writer, c.Request)
 	c.JSON(http.StatusOK, gin.H{"poll": poll})
 }
 
