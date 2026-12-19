@@ -18,6 +18,7 @@ import (
 	"livepoll/internal/middleware"
 	"livepoll/internal/models"
 	"livepoll/internal/repository"
+	"livepoll/internal/services"
 )
 
 func main() {
@@ -38,7 +39,7 @@ func main() {
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelStartup()
 
-	mongoClient, _, err := repository.ConnectMongo(startupCtx, cfg.MongoURI, cfg.MongoDB)
+	mongoClient, db, err := repository.ConnectMongo(startupCtx, cfg.MongoURI, cfg.MongoDB)
 	if err != nil {
 		logger.Error("mongo_connect_failed", "error", err)
 		os.Exit(1)
@@ -50,6 +51,16 @@ func main() {
 		_ = mongoClient.Disconnect(context.Background())
 		os.Exit(1)
 	}
+
+	userRepo := repository.NewMongoUserRepo(db)
+	if err := userRepo.EnsureIndexes(startupCtx); err != nil {
+		logger.Error("user_index_failed", "error", err)
+		_ = redisClient.Close()
+		_ = mongoClient.Disconnect(context.Background())
+		os.Exit(1)
+	}
+
+	authService := services.NewAuthService(userRepo, cfg.JWTSecret)
 
 	router := gin.New()
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
@@ -79,6 +90,18 @@ func main() {
 		logger,
 	)
 	router.GET("/healthz", healthHandler.Check)
+
+	authHandler := handlers.NewAuthHandler(authService, logger)
+	requireAuth := middleware.RequireAuth(authService.ParseToken)
+
+	api := router.Group("/api")
+	{
+		auth := api.Group("/auth")
+		auth.POST("/signup", authHandler.Signup)
+		auth.POST("/login", authHandler.Login)
+
+		api.GET("/me", requireAuth, authHandler.Me)
+	}
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
